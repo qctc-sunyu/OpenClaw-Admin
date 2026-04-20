@@ -184,6 +184,14 @@ export class OpenClawGateway extends EventEmitter {
   }
 
   async generateDeviceIdentity() {
+    const pub = process.env.OPENCLAW_DEVICE_PUBLIC_KEY
+    const priv = process.env.OPENCLAW_DEVICE_PRIVATE_KEY
+    if (pub && priv) {
+      const pubRaw = Buffer.from(pub.replace(/-/g, '+').replace(/_/g, '/'), 'base64')
+      const deviceId = this.bytesToHex(createHash('sha256').update(pubRaw).digest())
+      return { deviceId, publicKey: pub, privateKey: priv }
+    }
+
     const { publicKey, privateKey } = this.generateEd25519KeyPair()
     const publicKeyRaw = Buffer.from(publicKey, 'base64')
     const deviceId = this.bytesToHex(createHash('sha256').update(publicKeyRaw).digest())
