@@ -9,13 +9,15 @@ const APP_VERSION = JSON.parse(
 ).version || ''
 
 export class OpenClawGateway extends EventEmitter {
-  constructor(url, authToken, authPassword, logLevel = 'INFO') {
+  constructor(url, authToken, authPassword, logLevel = 'INFO', devicePublicKey = '', devicePrivateKey = '') {
     super()
     this.url = url
     this.authToken = authToken
     this.authPassword = authPassword
     this.logLevel = logLevel
     this.isDebug = logLevel === 'DEBUG'
+    this.devicePublicKey = devicePublicKey || ''
+    this.devicePrivateKey = devicePrivateKey || ''
     this.ws = null
     this.isConnected = false
     this.pendingCalls = new Map()
@@ -184,8 +186,8 @@ export class OpenClawGateway extends EventEmitter {
   }
 
   async generateDeviceIdentity() {
-    const pub = process.env.OPENCLAW_DEVICE_PUBLIC_KEY
-    const priv = process.env.OPENCLAW_DEVICE_PRIVATE_KEY
+    const pub = this.devicePublicKey
+    const priv = this.devicePrivateKey
     if (pub && priv) {
       const pubRaw = Buffer.from(pub.replace(/-/g, '+').replace(/_/g, '/'), 'base64')
       const deviceId = this.bytesToHex(createHash('sha256').update(pubRaw).digest())

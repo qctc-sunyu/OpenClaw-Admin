@@ -56,6 +56,8 @@ function loadEnvConfig() {
     HERMES_API_KEY: parsed.HERMES_API_KEY || '',
     HERMES_CLI_PATH: parsed.HERMES_CLI_PATH || '',
     HERMES_HOME: parsed.HERMES_HOME || '',
+    OPENCLAW_DEVICE_PUBLIC_KEY: parsed.OPENCLAW_DEVICE_PUBLIC_KEY || '',
+    OPENCLAW_DEVICE_PRIVATE_KEY: parsed.OPENCLAW_DEVICE_PRIVATE_KEY || '',
   }
 }
 
@@ -84,7 +86,7 @@ app.use(express.json())
 initHermesConfig(envConfig)
 app.use(hermesProxyRouter)
 
-let gateway = new OpenClawGateway(envConfig.OPENCLAW_WS_URL, envConfig.OPENCLAW_AUTH_TOKEN, envConfig.OPENCLAW_AUTH_PASSWORD, envConfig.LOG_LEVEL)
+let gateway = new OpenClawGateway(envConfig.OPENCLAW_WS_URL, envConfig.OPENCLAW_AUTH_TOKEN, envConfig.OPENCLAW_AUTH_PASSWORD, envConfig.LOG_LEVEL, envConfig.OPENCLAW_DEVICE_PUBLIC_KEY, envConfig.OPENCLAW_DEVICE_PRIVATE_KEY)
 
 const sseClients = new Map()
 
@@ -413,7 +415,7 @@ app.post('/api/config', authMiddleware, (req, res) => {
     if (wsUrlChanged || tokenChanged || passwordChanged) {
       console.log('[Config] Gateway config changed, reconnecting...')
       gateway.disconnect()
-      gateway = new OpenClawGateway(envConfig.OPENCLAW_WS_URL, envConfig.OPENCLAW_AUTH_TOKEN, envConfig.OPENCLAW_AUTH_PASSWORD)
+      gateway = new OpenClawGateway(envConfig.OPENCLAW_WS_URL, envConfig.OPENCLAW_AUTH_TOKEN, envConfig.OPENCLAW_AUTH_PASSWORD, envConfig.LOG_LEVEL, envConfig.OPENCLAW_DEVICE_PUBLIC_KEY, envConfig.OPENCLAW_DEVICE_PRIVATE_KEY)
       
       gateway.on('connected', (info) => {
         console.log('[Gateway] Connected to OpenClaw:', info?.server?.version)
