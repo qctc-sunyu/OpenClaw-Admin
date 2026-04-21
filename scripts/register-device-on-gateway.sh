@@ -21,9 +21,12 @@ if [[ ! -f "$PAIRED_JSON" ]]; then
 fi
 
 node --input-type=module <<EOF
+import { randomBytes } from 'crypto'
 import { readFileSync, writeFileSync } from 'fs'
 const path = '${PAIRED_JSON}'
 const data = JSON.parse(readFileSync(path, 'utf-8'))
+const now = Date.now()
+const token = randomBytes(32).toString('base64url')
 data['${DEVICE_ID}'] = {
   deviceId: '${DEVICE_ID}',
   publicKey: '${PUBLIC_KEY}',
@@ -32,8 +35,17 @@ data['${DEVICE_ID}'] = {
   roles: ['operator'],
   scopes: ['operator.read', 'operator.write', 'operator.admin'],
   approvedScopes: ['operator.read', 'operator.write', 'operator.admin'],
-  createdAtMs: Date.now(),
-  approvedAtMs: Date.now()
+  tokens: {
+    operator: {
+      token,
+      role: 'operator',
+      scopes: ['operator.read', 'operator.write', 'operator.admin'],
+      createdAtMs: now,
+      rotatedAtMs: now,
+    }
+  },
+  createdAtMs: now,
+  approvedAtMs: now
 }
 writeFileSync(path, JSON.stringify(data, null, 2), 'utf-8')
 console.log('Device registered:', '${DEVICE_ID}')
