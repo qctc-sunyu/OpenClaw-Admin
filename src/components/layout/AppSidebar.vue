@@ -25,6 +25,14 @@ import {
   ArchiveOutline,
   SettingsOutline,
   CodeSlashOutline,
+  ServerOutline,
+  CloudOutline,
+  LaptopOutline,
+  StatsChartOutline,
+  KeyOutline,
+  DocumentTextOutline,
+  GlobeOutline,
+  CubeOutline,
 } from '@vicons/ionicons5'
 import { NIcon } from 'naive-ui'
 import { routes } from '@/router/routes'
@@ -58,6 +66,14 @@ const iconMap: Record<string, unknown> = {
   ArchiveOutline,
   SettingsOutline,
   CodeSlashOutline,
+  ServerOutline,
+  CloudOutline,
+  LaptopOutline,
+  StatsChartOutline,
+  KeyOutline,
+  DocumentTextOutline,
+  GlobeOutline,
+  CubeOutline,
 }
 
 function renderIcon(iconName: string) {
@@ -71,21 +87,33 @@ const menuOptions = computed<MenuOption[]>(() => {
   if (!mainRoute?.children) return []
 
   const currentGateway = connStore.currentGateway
+  const rootChildren = mainRoute.children
 
-  return mainRoute.children
-    .filter((child) => {
-      if (child.meta?.hidden) return false
+  function buildMenu(children: typeof rootChildren): MenuOption[] {
+    return children
+      .filter((child) => {
+        if (child.meta?.hidden) return false
+        const gateway = child.meta?.gateway as string | undefined
+        return gateway === currentGateway
+      })
+      .map((child) => {
+        if (child.meta?.isGroup && child.children) {
+          return {
+            label: child.meta?.titleKey ? t(child.meta.titleKey as string) : (child.meta?.title as string),
+            key: child.name as string,
+            icon: child.meta?.icon ? renderIcon(child.meta.icon as string) : undefined,
+            children: buildMenu(child.children),
+          }
+        }
+        return {
+          label: child.meta?.titleKey ? t(child.meta.titleKey as string) : (child.meta?.title as string),
+          key: child.name as string,
+          icon: child.meta?.icon ? renderIcon(child.meta.icon as string) : undefined,
+        }
+      })
+  }
 
-      const gateway = child.meta?.gateway as string | undefined
-
-      // Only show routes matching the current gateway
-      return gateway === currentGateway
-    })
-    .map((child) => ({
-      label: child.meta?.titleKey ? t(child.meta.titleKey as string) : (child.meta?.title as string),
-      key: child.name as string,
-      icon: child.meta?.icon ? renderIcon(child.meta.icon as string) : undefined,
-    }))
+  return buildMenu(rootChildren)
 })
 
 const activeKey = computed(() => {
@@ -93,6 +121,8 @@ const activeKey = computed(() => {
 })
 
 function handleSelect(key: string) {
+  const mainRoute = routes.find((r) => r.path === '/')
+  if (mainRoute?.children?.some((c) => c.name === key && c.meta?.isGroup)) return
   router.push({ name: key })
 }
 </script>

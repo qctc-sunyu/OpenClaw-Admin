@@ -1,9 +1,17 @@
 node_modules
 dist
 .vscode
+.idea
 backups
+.DS_Store
+.claude/settings.local.json
+
+# 环境变量（含敏感凭证）
 .env
 !.env.example
+
+# 数据库
+data/wizard.db
 data/wizard.db-shm
 data/wizard.db-wal
 .trae

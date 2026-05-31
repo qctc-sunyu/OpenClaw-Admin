@@ -5,6 +5,8 @@ export * from './config'
 export * from './terminal'
 export * from './remote-desktop'
 export * from './backup'
+export * from './host'
+export * from './openclaw-instance'
 import type { ModelConfig, ToolPolicyConfig } from './config'
 
 export interface Skill {

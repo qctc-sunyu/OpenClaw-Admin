@@ -5,7 +5,7 @@ import { randomUUID } from 'crypto'
 import { fileURLToPath } from 'url'
 import { dirname, join, resolve, basename, extname, sep } from 'path'
 import { existsSync, readFileSync, writeFileSync, readdirSync, statSync, mkdirSync, rmSync, unlinkSync, stat, promises as fsPromises, createReadStream, createWriteStream, copyFileSync, readlinkSync, symlinkSync, renameSync } from 'fs'
-import { OpenClawGateway } from './gateway.js'
+import { gateway, gatewayManager } from './openclaw/gateway-manager.js'
 import { parse } from 'dotenv'
 import os from 'os'
 import multer from 'multer'
@@ -13,7 +13,16 @@ import checkDiskSpace from 'check-disk-space'
 import { execSync } from 'child_process'
 import pty from 'node-pty'
 import db, { createBackupRecord, updateBackupRecord, getBackupRecord, getBackupRecords, getBackupRecordsCount, deleteBackupRecord } from './database.js'
-import hermesProxyRouter, { initHermesConfig, setAuthMiddleware } from './hermes-proxy.js'
+// import hermesProxyRouter, { initHermesConfig, setAuthMiddleware } from './hermes-proxy.js'
+import hostsRouter from './hosts/index.js'
+import { runMigrations } from './hosts/migrate.js'
+import openclawRouter, { runMigrations as runOcMigrations, cancelStaleDeployments } from './openclaw/index.js'
+import tailscaleRouter from './tailscale/index.js'
+import { runTailscaleMigrations } from './tailscale/migrate.js'
+import { startPoller } from './tailscale/poller.js'
+import tailscalePublic from './tailscale/public-router.js'
+import { startCleanup } from './tailscale/cleanup.js'
+import { subscribe as sseBusSubscribe } from './tailscale/sse-bus.js'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = dirname(__filename)
@@ -82,11 +91,13 @@ const sessions = new Map()
 app.use(cors())
 app.use(express.json())
 
-// 初始化 Hermes 代理
-initHermesConfig(envConfig)
-app.use(hermesProxyRouter)
+// 初始化 Hermes 代理（暂时禁用）
+// initHermesConfig(envConfig)
+// app.use(hermesProxyRouter)
 
-let gateway = new OpenClawGateway(envConfig.OPENCLAW_WS_URL, envConfig.OPENCLAW_AUTH_TOKEN, envConfig.OPENCLAW_AUTH_PASSWORD, envConfig.LOG_LEVEL, envConfig.OPENCLAW_DEVICE_PUBLIC_KEY, envConfig.OPENCLAW_DEVICE_PRIVATE_KEY)
+// Gateway 初始化改为惰性：启动时不自动连接，通过前端"设为默认/连接"动态切换
+// gatewayManager.autoRestore() 会在下方启动流程中根据 DB is_default_gateway 恢复
+gatewayManager.init(envConfig)
 
 const sseClients = new Map()
 
@@ -261,8 +272,10 @@ gateway.on('stateChange', (state) => {
   broadcastSSE({ type: 'gatewayState', state })
 })
 
-debug('Connecting to Gateway at:', envConfig.OPENCLAW_WS_URL)
-gateway.connect()
+debug('Skipping env auto-connect; will auto-restore default gateway from DB if configured')
+gatewayManager.autoRestore().catch((err) => {
+  console.warn('[Startup] autoRestore failed:', err?.message || err)
+})
 
 function broadcastSSE(data) {
   const message = `data: ${JSON.stringify(data)}\n\n`
@@ -303,8 +316,38 @@ function authMiddleware(req, res, next) {
   next()
 }
 
-// 设置 Hermes 代理的认证中间件
-setAuthMiddleware(authMiddleware)
+// 设置 Hermes 代理的认证中间件（暂时禁用）
+// setAuthMiddleware(authMiddleware)
+
+// 注册主机管理路由
+app.use('/api/hosts', authMiddleware, hostsRouter)
+
+// 注册 OpenClaw 实例管理路由
+app.use('/api/openclaw-instances', authMiddleware, openclawRouter)
+
+// SSE stream 端点：EventSource 无法发送 Authorization 头，须在 authMiddleware 之前注册
+// 安全性依赖 sessionId/token 的随机性（UUID / 32B hex），短期有效
+app.get('/api/tailscale/provision/stream', (req, res) => {
+  const { token, session } = req.query
+  const key = token || session
+  if (!key) return res.status(400).json({ error: 'token or session required' })
+
+  res.setHeader('Content-Type', 'text/event-stream')
+  res.setHeader('Cache-Control', 'no-cache')
+  res.setHeader('Connection', 'keep-alive')
+  res.setHeader('X-Accel-Buffering', 'no')
+  res.flushHeaders()
+
+  const heartbeat = setInterval(() => res.write(': heartbeat\n\n'), 20000)
+  res.on('close', () => clearInterval(heartbeat))
+
+  sseBusSubscribe(key, res)
+})
+
+// 注册 TailScale 路由
+app.use('/api/tailscale', authMiddleware, tailscaleRouter)
+// TailScale 公开路由（无需认证，方式 B/C 接入脚本下载端点）
+app.use('/provision', tailscalePublic)
 
 app.get('/api/auth/config', (req, res) => {
   res.json({
@@ -413,28 +456,7 @@ app.post('/api/config', authMiddleware, (req, res) => {
     const passwordChanged = oldConfig.OPENCLAW_AUTH_PASSWORD !== envConfig.OPENCLAW_AUTH_PASSWORD
     
     if (wsUrlChanged || tokenChanged || passwordChanged) {
-      console.log('[Config] Gateway config changed, reconnecting...')
-      gateway.disconnect()
-      gateway = new OpenClawGateway(envConfig.OPENCLAW_WS_URL, envConfig.OPENCLAW_AUTH_TOKEN, envConfig.OPENCLAW_AUTH_PASSWORD, envConfig.LOG_LEVEL, envConfig.OPENCLAW_DEVICE_PUBLIC_KEY, envConfig.OPENCLAW_DEVICE_PRIVATE_KEY)
-      
-      gateway.on('connected', (info) => {
-        console.log('[Gateway] Connected to OpenClaw:', info?.server?.version)
-        broadcastSSE({ type: 'gatewayState', state: 'connected' })
-      })
-      gateway.on('disconnected', () => {
-        console.log('[Gateway] Disconnected from OpenClaw')
-        broadcastSSE({ type: 'gatewayState', state: 'disconnected' })
-      })
-      gateway.on('error', (err) => {
-        console.error('[Gateway] Error:', err.message)
-      })
-      gateway.on('event', (event, payload) => {
-        broadcastSSE({ type: 'event', event, payload })
-      })
-      gateway.on('stateChange', (state) => {
-        broadcastSSE({ type: 'gatewayState', state })
-      })
-      gateway.connect()
+      console.log('[Config] Gateway env changed; manager handles active connection separately (no automatic recreation)')
     }
     
     console.log('[Config] Configuration reloaded')
@@ -4061,6 +4083,19 @@ server.listen(envConfig.PORT, () => {
   } catch (err) {
     console.error('[Backup] Failed to cleanup interrupted tasks:', err.message)
   }
+
+  // 先执行 hosts 迁移，再执行 OpenClaw 实例迁移，再执行 TailScale 迁移（ts_v004 依赖 hosts 表），然后启动 poller 和清理任务
+  runMigrations()
+    .then(() => runOcMigrations())
+    .then(() => runTailscaleMigrations())
+    .then(() => cancelStaleDeployments())
+    .then(() => { startPoller(); startCleanup() })
+    .catch((err) => console.error('[Migrate] Startup migration failed:', err.message))
+})
+
+// 防止未捕获的 Promise 拒绝（如 inflight 缓存泄漏、网络超时等）导致进程崩溃
+process.on('unhandledRejection', (reason) => {
+  console.error('[Server] Unhandled Promise rejection (non-fatal):', reason?.message || reason)
 })
 
 process.on('SIGINT', () => {

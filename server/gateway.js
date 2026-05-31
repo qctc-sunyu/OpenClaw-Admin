@@ -374,8 +374,10 @@ export class OpenClawGateway extends EventEmitter {
   }
 
   scheduleReconnect() {
+    // 永久关闭后不再自动重连（用于 GatewayManager 主动切换场景）
+    if (this.permanentlyClosed) return
     if (this.reconnectTimer) return
-    
+
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = null
       this.connect()
@@ -421,7 +423,12 @@ export class OpenClawGateway extends EventEmitter {
     })
   }
 
-  disconnect() {
+  /**
+   * 断开 WebSocket 连接
+   * @param {boolean} permanent - 为 true 时永久关闭（禁止后续自动重连）；默认 false 保留既有行为
+   */
+  disconnect(permanent = false) {
+    if (permanent) this.permanentlyClosed = true
     this.clearTimers()
     if (this.ws) {
       this.ws.close()

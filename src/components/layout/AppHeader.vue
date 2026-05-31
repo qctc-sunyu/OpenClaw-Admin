@@ -54,7 +54,7 @@ async function handleLogout() {
 
     <NSpace :size="8" align="center">
       <ConnectionStatus />
-      <GatewaySwitcher />
+      <!-- <GatewaySwitcher />-->
 
       <NTooltip>
         <template #trigger>
